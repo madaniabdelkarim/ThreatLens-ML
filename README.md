@@ -397,3 +397,14 @@ For questions about this project, please open an issue on GitHub.
 ---
 
 **Built with ❤️ for MSc Cybersecurity & Data Science**
+
+## Screenshots
+
+### OVERVIEW
+![OVERVIEW](assets/01-overview.png)
+
+### EDA
+![EDA](assets/02-eda.png)
+
+### MODEL COMPARISON
+![MODEL COMPARISON](assets/03-model-comparison.png)
