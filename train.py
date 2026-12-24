@@ -1,255 +1,296 @@
 """
-Reproducible training script for ThreatLens ML.
+Reproducible end-to-end experiment for ThreatLens ML.
 
-This script runs the complete ML pipeline independently of the Streamlit dashboard.
-It can be used to reproduce experiments and generate evaluation results.
+Runs the FULL leakage-free pipeline and writes honest, labeled artifacts:
+
+    load -> validate -> dedup -> split(train/val/test)
+         -> fit preprocessing on TRAIN only
+         -> train LR / RF / IF (IF on normals only)
+         -> stratified CV on TRAIN
+         -> select threshold on VALIDATION
+         -> evaluate ONCE on TEST (+ baselines + bootstrap CIs)
+         -> error analysis + SHAP
+         -> save model bundle + monitoring reference
 
 Usage:
-    python train.py [--data-path PATH] [--output-dir DIR] [--n-samples N]
+    python train.py                          # synthetic demo data
+    python train.py --data-path real.csv     # real UNSW-NB15 CSV
+    python train.py --n-samples 20000 --rf-estimators 300
 
-Example:
-    python train.py --n-samples 10000 --output-dir results/
+Every artifact records ``data_source`` (synthetic / real / external).
+Synthetic results are NEVER presented as real-world performance.
 """
+
+from __future__ import annotations
 
 import argparse
 import json
 import logging
+import platform
+import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from datetime import datetime
+from typing import Dict
 
 import numpy as np
 import pandas as pd
+import sklearn
 
-# Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
 
-from src.data.loader import UNSWNBDatasetLoader, create_sample_dataset
+from src.config import ExperimentConfig
+from src.data.loader import (
+    UNSWNBDatasetLoader,
+    create_sample_dataset,
+    synthetic_provenance,
+)
 from src.preprocessing.preprocessor import DataPreprocessor
 from src.features.feature_engineering import FeatureAnalyzer
 from src.models.trainer import ModelTrainer
-from src.evaluation.metrics import ModelEvaluator
-from src.explainability.explainer import ModelExplainer
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+from src.evaluation.metrics import (
+    ModelEvaluator,
+    baseline_metrics,
+    bootstrap_metric_ci,
+    compute_threshold_metrics,
 )
-logger = logging.getLogger(__name__)
+from src.explainability.explainer import ModelExplainer, SHAP_AVAILABLE
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger("train")
 
 
-def parse_args():
-    parser = argparse.ArgumentParser(description='Train ThreatLens ML models')
-    parser.add_argument('--data-path', type=str, default=None,
-                       help='Path to UNSW-NB15 CSV file')
-    parser.add_argument('--output-dir', type=str, default='results',
-                       help='Directory to save results')
-    parser.add_argument('--n-samples', type=int, default=10000,
-                       help='Number of samples for synthetic dataset')
-    parser.add_argument('--random-state', type=int, default=42,
-                       help='Random seed for reproducibility')
-    parser.add_argument('--rf-estimators', type=int, default=100,
-                       help='Number of trees in Random Forest')
-    return parser.parse_args()
+def _git_commit() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True
+        ).strip()
+    except Exception:
+        return "unknown"
 
 
-def main():
-    args = parse_args()
-    
-    output_dir = Path(args.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    
-    logger.info("=" * 60)
-    logger.info("ThreatLens ML - Training Pipeline")
-    logger.info("=" * 60)
-    logger.info(f"Random state: {args.random_state}")
-    logger.info(f"Output directory: {output_dir}")
-    
-    # ========================================================================
-    # 1. DATA LOADING
-    # ========================================================================
-    logger.info("\n[1/6] Loading dataset...")
-    
+def _json_default(o):
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.floating,)):
+        return float(o)
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    return str(o)
+
+
+def _dump(obj, path: Path) -> None:
+    path.write_text(json.dumps(obj, indent=2, default=_json_default), encoding="utf-8")
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="Train ThreatLens ML models (reproducible)")
+    p.add_argument("--data-path", type=str, default=None, help="Real UNSW-NB15 CSV path")
+    p.add_argument("--output-dir", type=str, default="results")
+    p.add_argument("--models-dir", type=str, default="models_saved")
+    p.add_argument("--n-samples", type=int, default=10000, help="Synthetic sample size")
+    p.add_argument("--random-state", type=int, default=42)
+    p.add_argument("--rf-estimators", type=int, default=None)
+    p.add_argument("--config", type=str, default=None, help="Optional JSON config file")
+    p.add_argument("--no-shap", action="store_true", help="Skip SHAP computation")
+    return p.parse_args(argv)
+
+
+def main(argv=None) -> Dict:
+    args = parse_args(argv)
+    out = Path(args.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    models_dir = Path(args.models_dir)
+
+    config = ExperimentConfig.load(args.config) if args.config else ExperimentConfig()
+    config.random_state = args.random_state
+    if args.rf_estimators:
+        config.random_forest["n_estimators"] = args.rf_estimators
+    config.validate()
+
+    logger.info("=" * 64)
+    logger.info("ThreatLens ML — reproducible experiment")
+    logger.info("=" * 64)
+
+    # 1. LOAD ----------------------------------------------------------
     if args.data_path and Path(args.data_path).exists():
         loader = UNSWNBDatasetLoader(args.data_path)
-        df = loader.load_data()
-        logger.info(f"Loaded real dataset: {len(df)} rows")
+        df = loader.load_data(source_type="real")
+        provenance = loader.provenance
+        logger.info("Loaded REAL dataset: %d rows", len(df))
     else:
-        sample_path = output_dir / "sample_dataset.csv"
-        df = create_sample_dataset(str(sample_path), n_samples=args.n_samples)
-        logger.info(f"Created synthetic sample dataset: {len(df)} rows")
-        logger.warning("⚠️  Using synthetic data. Results are for demonstration only.")
-    
-    # Validate
+        sample_path = out / "sample_dataset.csv"
+        df = create_sample_dataset(str(sample_path), n_samples=args.n_samples,
+                                   random_state=args.random_state)
+        provenance = synthetic_provenance(sample_path, args.n_samples, args.random_state)
+        logger.warning("Using SYNTHETIC data — demonstration only, not real performance.")
+    data_source = provenance.get("source_type", "unknown")
+
+    # 2. VALIDATE ------------------------------------------------------
     loader = UNSWNBDatasetLoader()
     loader.df = df
+    loader.provenance = provenance
     validation = loader.validate_dataset()
-    logger.info(f"Dataset shape: {validation['shape']}")
-    logger.info(f"Label distribution: {validation.get('label_distribution', 'N/A')}")
-    
-    # Save validation report
-    with open(output_dir / "data_validation.json", 'w') as f:
-        json.dump({k: str(v) if not isinstance(v, (int, float, list, dict, str)) else v 
-                   for k, v in validation.items()}, f, indent=2, default=str)
-    
-    # ========================================================================
-    # 2. DATA PREPROCESSING
-    # ========================================================================
-    logger.info("\n[2/6] Preprocessing data...")
-    
-    preprocessor = DataPreprocessor(random_state=args.random_state, test_size=0.2)
-    
-    # Handle missing values
-    df_clean = preprocessor.handle_missing_values(df)
-    
-    # Remove duplicates
-    df_clean = preprocessor.remove_duplicates(df_clean)
-    
-    # Split data (stratified)
-    train_df, test_df = preprocessor.split_data(df_clean)
-    
-    # Prepare features
-    X_train, y_train = preprocessor.prepare_features_and_target(train_df, fit=True)
-    X_test, y_test = preprocessor.prepare_features_and_target(test_df, fit=False)
-    
-    feature_names = preprocessor.get_feature_names()
-    
-    logger.info(f"Training set: {X_train.shape}")
-    logger.info(f"Test set: {X_test.shape}")
-    logger.info(f"Features: {len(feature_names)}")
-    
-    # Save preprocessing report
-    with open(output_dir / "preprocessing_report.txt", 'w') as f:
-        f.write(preprocessor.get_preprocessing_report())
-    
-    # ========================================================================
-    # 3. FEATURE ANALYSIS
-    # ========================================================================
-    logger.info("\n[3/6] Analyzing features...")
-    
-    analyzer = FeatureAnalyzer(random_state=args.random_state)
+    _dump(validation, out / "data_validation.json")
+    logger.info("Shape=%s label_dist=%s", validation["shape"], validation.get("label_distribution"))
+
+    # 3. DEDUP + SPLIT (before any fitted transform) -------------------
+    prep = DataPreprocessor(
+        random_state=config.random_state,
+        test_size=config.test_size,
+        val_size=config.val_size,
+        use_derived_features=config.use_derived_features,
+    )
+    df = prep.remove_duplicates(df)
+    train_df, val_df, test_df = prep.split_data(df)
+    contamination = prep.check_split_contamination(train_df, val_df, test_df)
+    if any(contamination.values()):
+        raise RuntimeError(f"Train/val/test contamination detected: {contamination}")
+    logger.info("Split contamination check: %s (all zero = good)", contamination)
+
+    # 4. FIT PREPROCESSING ON TRAIN ONLY -------------------------------
+    X_train, y_train = prep.prepare_features_and_target(train_df, fit=True)
+    X_val, y_val = prep.prepare_features_and_target(val_df, fit=False)
+    X_test, y_test = prep.prepare_features_and_target(test_df, fit=False)
+    feature_names = prep.get_feature_names()
+    (out / "preprocessing_report.txt").write_text(prep.get_preprocessing_report(), encoding="utf-8")
+    logger.info("Train=%s Val=%s Test=%s features=%d",
+                X_train.shape, X_val.shape, X_test.shape, len(feature_names))
+
+    # 5. FEATURE ANALYSIS (train only) ---------------------------------
+    analyzer = FeatureAnalyzer(random_state=config.random_state)
     importance = analyzer.compute_feature_importance(X_train, y_train, feature_names)
-    analyzer.select_features(importance, method='top_k', k=20)
-    
-    # Save feature importance
-    importance_df = pd.DataFrame([
-        {'Feature': k, 'Importance': v}
-        for k, v in importance.items()
-    ])
-    importance_df.to_csv(output_dir / "feature_importance.csv", index=False)
-    
-    logger.info(f"Top 5 features: {list(importance.keys())[:5]}")
-    
-    # ========================================================================
-    # 4. MODEL TRAINING
-    # ========================================================================
-    logger.info("\n[4/6] Training models...")
-    
-    trainer = ModelTrainer(random_state=args.random_state)
-    
-    # Logistic Regression
-    logger.info("Training Logistic Regression...")
+    pd.DataFrame(
+        [{"Feature": k, "Importance": v} for k, v in importance.items()]
+    ).to_csv(out / "feature_importance.csv", index=False)
+
+    # 6. TRAIN ---------------------------------------------------------
+    trainer = ModelTrainer(random_state=config.random_state, config=config)
     trainer.create_logistic_regression()
-    lr_results = trainer.train_model('logistic_regression', X_train, y_train, X_test, y_test)
-    
-    # Random Forest
-    logger.info(f"Training Random Forest ({args.rf_estimators} trees)...")
-    trainer.create_random_forest(n_estimators=args.rf_estimators)
-    rf_results = trainer.train_model('random_forest', X_train, y_train, X_test, y_test)
-    
-    # Isolation Forest
-    logger.info("Training Isolation Forest...")
+    trainer.create_random_forest()
     trainer.create_isolation_forest()
-    if_results = trainer.train_model('isolation_forest', X_train, y_train)
-    
-    # ========================================================================
-    # 5. EVALUATION
-    # ========================================================================
-    logger.info("\n[5/6] Evaluating models...")
-    
+    trainer.train_model("logistic_regression", X_train, y_train, X_val, y_val)
+    trainer.train_model("random_forest", X_train, y_train, X_val, y_val)
+    trainer.train_model("isolation_forest", X_train, y_train)
+
+    # 7. CV ON TRAIN ---------------------------------------------------
+    cv_results = {}
+    for name in ("logistic_regression", "random_forest"):
+        cv_results[name] = trainer.cross_validate(name, X_train, y_train)
+    _dump(cv_results, out / "cv_results.json")
+
+    # 8. THRESHOLD ON VALIDATION ---------------------------------------
+    threshold_tables = {}
+    for name in ("logistic_regression", "random_forest"):
+        res = trainer.select_threshold(name, X_val, y_val)
+        threshold_tables[name] = res["table"].to_dict(orient="records")
+    _dump({"thresholds": trainer.thresholds, "validation_tables": threshold_tables},
+          out / "threshold_selection.json")
+
+    # 9. FINAL TEST EVALUATION (once) ----------------------------------
     evaluator = ModelEvaluator()
-    
-    # Evaluate Logistic Regression
-    y_pred_lr = trainer.predict('logistic_regression', X_test)
-    y_proba_lr = trainer.predict_proba('logistic_regression', X_test)
-    lr_eval = evaluator.evaluate_model('logistic_regression', y_test, y_pred_lr, y_proba_lr)
-    
-    # Evaluate Random Forest
-    y_pred_rf = trainer.predict('random_forest', X_test)
-    y_proba_rf = trainer.predict_proba('random_forest', X_test)
-    rf_eval = evaluator.evaluate_model('random_forest', y_test, y_pred_rf, y_proba_rf)
-    
-    # Print reports
-    logger.info("\n" + evaluator.get_evaluation_report('logistic_regression'))
-    logger.info("\n" + evaluator.get_evaluation_report('random_forest'))
-    
-    # Save comparison
-    comparison_df = evaluator.compare_models()
-    comparison_df.to_csv(output_dir / "model_comparison.csv", index=False)
-    
-    # Save detailed results
-    for model_name, results in evaluator.evaluation_results.items():
-        # Convert non-serializable items
-        clean_results = {}
-        for k, v in results.items():
-            if isinstance(v, (np.ndarray, np.integer, np.floating)):
-                clean_results[k] = v.tolist() if hasattr(v, 'tolist') else float(v)
-            elif isinstance(v, dict):
-                clean_results[k] = {
-                    kk: vv.tolist() if isinstance(vv, np.ndarray) else vv
-                    for kk, vv in v.items()
+    for name in ("logistic_regression", "random_forest"):
+        y_pred = trainer.predict(name, X_test)
+        y_proba = trainer.predict_proba(name, X_test)
+        evaluator.evaluate_model(name, y_test, y_pred, y_proba,
+                                 threshold=trainer.thresholds.get(name), split="test")
+    # Isolation Forest: score-based ROC/PR + default binary decision
+    if_scores = trainer.anomaly_score("isolation_forest", X_test)
+    if_pred = trainer.predict("isolation_forest", X_test)
+    evaluator.evaluate_model("isolation_forest", y_test, if_pred, if_scores, split="test")
+
+    # Baselines
+    baselines = baseline_metrics(y_train, y_test, seed=config.random_state)
+    _dump(baselines, out / "baselines.json")
+
+    # Bootstrap CIs on test
+    cis = {}
+    for name in ("logistic_regression", "random_forest"):
+        scores = trainer.predict_proba(name, X_test)[:, 1]
+        cis[name] = {
+            m: bootstrap_metric_ci(y_test, scores, metric=m,
+                                   n_boot=config.bootstrap_samples,
+                                   seed=config.random_state,
+                                   threshold=trainer.thresholds.get(name, 0.5))
+            for m in ("roc_auc", "pr_auc", "f1")
+        }
+    _dump(cis, out / "confidence_intervals.json")
+
+    comparison = evaluator.compare_models()
+    comparison.to_csv(out / "model_comparison.csv", index=False)
+    for name, r in evaluator.evaluation_results.items():
+        _dump(r, out / f"{name}_results.json")
+    logger.info("\n%s", comparison.to_string(index=False))
+
+    # 10. ERROR ANALYSIS -----------------------------------------------
+    error_analysis = {}
+    for name in ("logistic_regression", "random_forest"):
+        y_pred = trainer.predict(name, X_test)
+        y_proba = trainer.predict_proba(name, X_test)
+        error_analysis[name] = evaluator.analyze_prediction_errors(
+            X_test, y_test, y_pred, feature_names, y_proba=y_proba
+        )
+    _dump(error_analysis, out / "error_analysis.json")
+
+    # 11. SHAP ---------------------------------------------------------
+    if SHAP_AVAILABLE and not args.no_shap:
+        bg = X_train[: config.shap_background_samples]
+        shap_summary = {}
+        for name in ("random_forest", "logistic_regression"):
+            expl = ModelExplainer(trainer.models[name], feature_names, model_type=name)
+            expl.compute_global_importance()
+            expl.initialize_shap(bg)
+            vals = expl.compute_shap_values(X_test, max_samples=config.shap_max_samples)
+            if len(vals):
+                expl.global_shap_importance().to_csv(out / f"shap_global_{name}.csv", index=False)
+                example = expl.explain_prediction(X_test, sample_index=0)
+                shap_summary[name] = {
+                    "n_explained": int(len(vals)),
+                    "space": expl.shap_space,
+                    "example_prediction": example,
                 }
-            else:
-                clean_results[k] = v
-        
-        with open(output_dir / f"{model_name}_results.json", 'w') as f:
-            json.dump(clean_results, f, indent=2, default=str)
-    
-    # ========================================================================
-    # 6. EXPLAINABILITY
-    # ========================================================================
-    logger.info("\n[6/6] Generating explanations...")
-    
-    # Random Forest explanations
-    rf_model = trainer.models['random_forest']
-    rf_explainer = ModelExplainer(rf_model, feature_names, model_type='random_forest')
-    rf_importance = rf_explainer.compute_global_importance()
-    
-    # Logistic Regression explanations
-    lr_model = trainer.models['logistic_regression']
-    lr_explainer = ModelExplainer(lr_model, feature_names, model_type='logistic_regression')
-    lr_importance = lr_explainer.compute_global_importance()
-    
-    # Save explanations
-    with open(output_dir / "explainability_report.txt", 'w') as f:
-        f.write("Random Forest Feature Importance:\n")
-        f.write(rf_explainer.get_explanation_summary())
-        f.write("\n\nLogistic Regression Feature Importance:\n")
-        f.write(lr_explainer.get_explanation_summary())
-    
-    # ========================================================================
-    # SUMMARY
-    # ========================================================================
-    logger.info("\n" + "=" * 60)
-    logger.info("TRAINING COMPLETE")
-    logger.info("=" * 60)
-    logger.info(f"\nResults saved to: {output_dir}/")
-    logger.info(f"  - data_validation.json")
-    logger.info(f"  - preprocessing_report.txt")
-    logger.info(f"  - feature_importance.csv")
-    logger.info(f"  - model_comparison.csv")
-    logger.info(f"  - logistic_regression_results.json")
-    logger.info(f"  - random_forest_results.json")
-    logger.info(f"  - explainability_report.txt")
-    
-    logger.info("\nModel Performance Summary:")
-    logger.info(comparison_df.to_string(index=False))
-    
-    logger.info("\n⚠️  IMPORTANT NOTES:")
-    logger.info("  - Results are based on synthetic sample data (if no real dataset provided)")
-    logger.info("  - Do NOT use these results to claim real-world performance")
-    logger.info("  - Model predictions are statistical estimates, NOT confirmed attacks")
-    logger.info("  - Always validate with real network traffic data before deployment")
+        _dump(shap_summary, out / "shap_summary.json")
+        (out / "explainability_report.txt").write_text(
+            "SHAP computed for Random Forest and Logistic Regression.\n"
+            "See shap_global_*.csv and shap_summary.json.\n"
+            "Explanations are associations, NOT causation or confirmed attacks.\n",
+            encoding="utf-8",
+        )
+    else:
+        logger.info("SHAP skipped (available=%s, no_shap=%s)", SHAP_AVAILABLE, args.no_shap)
+
+    # 12. SAVE BUNDLE + MONITORING REFERENCE ---------------------------
+    trainer.save_bundle(str(models_dir), preprocessor=prep,
+                        feature_names=feature_names, provenance=provenance)
+    reference = train_df.sample(min(2000, len(train_df)), random_state=config.random_state)
+    reference.to_csv(models_dir / "monitoring_reference.csv", index=False)
+
+    # 13. EXPERIMENT METADATA ------------------------------------------
+    metadata = {
+        "data_source": data_source,
+        "provenance": provenance,
+        "config": config.to_dict(),
+        "n_train": len(train_df), "n_val": len(val_df), "n_test": len(test_df),
+        "n_features": len(feature_names),
+        "feature_names": feature_names,
+        "split_contamination": contamination,
+        "thresholds": trainer.thresholds,
+        "versions": {"python": platform.python_version(), "sklearn": sklearn.__version__,
+                     "numpy": np.__version__, "pandas": pd.__version__},
+        "git_commit": _git_commit(),
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "warning": ("SYNTHETIC DATA — results are demonstration-only, NOT real-world performance."
+                    if data_source == "synthetic" else "Real/external data — see provenance."),
+    }
+    _dump(metadata, out / "experiment_metadata.json")
+    _dump(metadata, models_dir / "experiment_metadata.json")
+
+    logger.info("=" * 64)
+    logger.info("DONE. Results in %s/ ; model bundle in %s/", out, models_dir)
+    logger.info("DATA SOURCE: %s", data_source.upper())
+    if data_source == "synthetic":
+        logger.warning("These metrics are from SYNTHETIC data. Do NOT claim real-world performance.")
+    return metadata
 
 
 if __name__ == "__main__":

@@ -1,203 +1,137 @@
-"""
-Tests for model training and prediction.
-"""
+"""Tests for model training, thresholds, persistence and bundles."""
 
-import pytest
+import json
+
 import numpy as np
-import sys
-from pathlib import Path
+import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
-from src.data.loader import create_sample_dataset
-from src.preprocessing.preprocessor import DataPreprocessor
+from src.config import ExperimentConfig
 from src.models.trainer import ModelTrainer
 
 
-class TestModelTrainer:
-    """Test model training functionality."""
-    
-    @pytest.fixture
-    def prepared_data(self, tmp_path):
-        """Prepare data for model testing."""
-        path = tmp_path / "test.csv"
-        df = create_sample_dataset(str(path), n_samples=500)
-        
-        preprocessor = DataPreprocessor(random_state=42)
-        train_df, test_df = preprocessor.split_data(df)
-        X_train, y_train = preprocessor.prepare_features_and_target(train_df, fit=True)
-        X_test, y_test = preprocessor.prepare_features_and_target(test_df, fit=False)
-        
-        return X_train, y_train, X_test, y_test
-    
-    @pytest.fixture
-    def trainer(self):
-        """Create model trainer."""
-        return ModelTrainer(random_state=42)
-    
-    def test_create_logistic_regression(self, trainer):
-        """Test Logistic Regression creation."""
+@pytest.fixture
+def trainer():
+    return ModelTrainer(random_state=42)
+
+
+class TestCreation:
+    def test_lr_uses_alpha_not_deprecated_C(self, trainer):
         model = trainer.create_logistic_regression()
-        
-        assert model is not None
-        assert 'logistic_regression' in trainer.models
+        assert model.alpha == 1.0
         assert model.random_state == 42
-    
-    def test_create_random_forest(self, trainer):
-        """Test Random Forest creation."""
-        model = trainer.create_random_forest(n_estimators=50)
-        
-        assert model is not None
-        assert 'random_forest' in trainer.models
-        assert model.n_estimators == 50
-    
-    def test_create_isolation_forest(self, trainer):
-        """Test Isolation Forest creation."""
+
+    def test_legacy_C_translated(self, trainer):
+        model = trainer.create_logistic_regression(C=2.0)
+        assert model.alpha == pytest.approx(0.5)
+
+    def test_rf_params(self, trainer):
+        model = trainer.create_random_forest(n_estimators=30)
+        assert model.n_estimators == 30
+
+    def test_if_params(self, trainer):
         model = trainer.create_isolation_forest()
-        
-        assert model is not None
-        assert 'isolation_forest' in trainer.models
-    
-    def test_train_logistic_regression(self, trainer, prepared_data):
-        """Test Logistic Regression training."""
-        X_train, y_train, X_test, y_test = prepared_data
-        
+        assert model.contamination == "auto"
+
+
+class TestTraining:
+    def test_lr_train_val_gap(self, trainer, prepared):
         trainer.create_logistic_regression()
-        results = trainer.train_model('logistic_regression', X_train, y_train, X_test, y_test)
-        
-        assert 'train_accuracy' in results
-        assert 'val_accuracy' in results
-        assert results['train_accuracy'] > 0
-        assert results['val_accuracy'] > 0
-    
-    def test_train_random_forest(self, trainer, prepared_data):
-        """Test Random Forest training."""
-        X_train, y_train, X_test, y_test = prepared_data
-        
-        trainer.create_random_forest(n_estimators=20)
-        results = trainer.train_model('random_forest', X_train, y_train, X_test, y_test)
-        
-        assert 'train_accuracy' in results
-        assert 'val_accuracy' in results
-    
-    def test_train_isolation_forest(self, trainer, prepared_data):
-        """Test Isolation Forest training."""
-        X_train, y_train, _, _ = prepared_data
-        
+        res = trainer.train_model("logistic_regression", prepared["X_train"],
+                                  prepared["y_train"], prepared["X_val"], prepared["y_val"])
+        assert "train_accuracy" in res and "val_accuracy" in res
+        assert res["val_accuracy"] > 0.7
+
+    def test_if_normal_only(self, trainer, prepared):
         trainer.create_isolation_forest()
-        results = trainer.train_model('isolation_forest', X_train, y_train)
-        
-        assert results['n_train_samples'] == len(X_train)
-    
-    def test_predict(self, trainer, prepared_data):
-        """Test prediction generation."""
-        X_train, y_train, X_test, y_test = prepared_data
-        
-        trainer.create_random_forest(n_estimators=20)
-        trainer.train_model('random_forest', X_train, y_train)
-        
-        predictions = trainer.predict('random_forest', X_test)
-        
-        assert len(predictions) == len(X_test)
-        assert set(predictions).issubset({0, 1})
-    
-    def test_predict_proba(self, trainer, prepared_data):
-        """Test probability prediction."""
-        X_train, y_train, X_test, y_test = prepared_data
-        
-        trainer.create_logistic_regression()
-        trainer.train_model('logistic_regression', X_train, y_train)
-        
-        proba = trainer.predict_proba('logistic_regression', X_test)
-        
-        assert proba.shape[0] == len(X_test)
-        assert proba.shape[1] == 2  # Binary classification
-        assert np.allclose(proba.sum(axis=1), 1.0)
-    
-    def test_isolation_forest_predict(self, trainer, prepared_data):
-        """Test Isolation Forest prediction."""
-        X_train, y_train, X_test, _ = prepared_data
-        
+        res = trainer.train_model("isolation_forest", prepared["X_train"], prepared["y_train"])
+        n_normal = int((prepared["y_train"] == 0).sum())
+        assert res["n_train_samples"] == n_normal
+        assert res["trained_on_normal_only"] is True
+
+    def test_predict_with_threshold(self, trainer, prepared):
+        trainer.create_random_forest(n_estimators=30)
+        trainer.train_model("random_forest", prepared["X_train"], prepared["y_train"])
+        trainer.thresholds["random_forest"] = 0.9
+        preds = trainer.predict("random_forest", prepared["X_test"])
+        assert set(preds).issubset({0, 1})
+        # higher threshold => fewer predicted attacks than at 0.1
+        trainer.thresholds["random_forest"] = 0.1
+        assert preds.sum() <= trainer.predict("random_forest", prepared["X_test"]).sum()
+
+    def test_if_predict_and_score(self, trainer, prepared):
         trainer.create_isolation_forest()
-        trainer.train_model('isolation_forest', X_train, y_train)
-        
-        predictions = trainer.predict('isolation_forest', X_test)
-        
-        assert len(predictions) == len(X_test)
-        assert set(predictions).issubset({0, 1})
-    
-    def test_isolation_forest_no_proba(self, trainer, prepared_data):
-        """Test that Isolation Forest raises error for predict_proba."""
-        X_train, y_train, X_test, _ = prepared_data
-        
-        trainer.create_isolation_forest()
-        trainer.train_model('isolation_forest', X_train, y_train)
-        
+        trainer.train_model("isolation_forest", prepared["X_train"], prepared["y_train"])
+        preds = trainer.predict("isolation_forest", prepared["X_test"])
+        scores = trainer.anomaly_score("isolation_forest", prepared["X_test"])
+        assert set(preds).issubset({0, 1})
+        assert len(scores) == len(preds)
         with pytest.raises(ValueError):
-            trainer.predict_proba('isolation_forest', X_test)
-    
-    def test_save_and_load_model(self, trainer, prepared_data, tmp_path):
-        """Test model saving and loading."""
-        X_train, y_train, _, _ = prepared_data
-        
-        trainer.create_random_forest(n_estimators=20)
-        trainer.train_model('random_forest', X_train, y_train)
-        
-        model_path = tmp_path / "test_model.joblib"
-        trainer.save_model('random_forest', str(model_path))
-        
-        assert model_path.exists()
-        
-        # Load into new trainer
-        new_trainer = ModelTrainer()
-        new_trainer.load_model('loaded_rf', str(model_path))
-        
-        assert 'loaded_rf' in new_trainer.models
-    
-    def test_cross_validation(self, trainer, prepared_data):
-        """Test cross-validation."""
-        X_train, y_train, _, _ = prepared_data
-        
+            trainer.predict_proba("isolation_forest", prepared["X_test"])
+
+    def test_threshold_selection_on_validation(self, trainer, prepared):
         trainer.create_logistic_regression()
-        results = trainer.cross_validate('logistic_regression', X_train, y_train, cv=3)
-        
-        assert 'mean_score' in results
-        assert 'std_score' in results
-        assert len(results['scores']) == 3
-    
-    def test_model_not_created_error(self, trainer, prepared_data):
-        """Test error when model not created."""
-        X_train, y_train, _, _ = prepared_data
-        
-        with pytest.raises(ValueError):
-            trainer.train_model('nonexistent_model', X_train, y_train)
-    
-    def test_model_info(self, trainer, prepared_data):
-        """Test model info retrieval."""
-        X_train, y_train, _, _ = prepared_data
-        
+        trainer.train_model("logistic_regression", prepared["X_train"], prepared["y_train"])
+        res = trainer.select_threshold("logistic_regression", prepared["X_val"], prepared["y_val"])
+        assert 0 < res["threshold"] < 1
+        assert "table" in res and len(res["table"]) > 5
+        assert trainer.thresholds["logistic_regression"] == res["threshold"]
+
+    def test_cross_validate(self, trainer, prepared):
+        trainer.create_logistic_regression()
+        res = trainer.cross_validate("logistic_regression", prepared["X_train"],
+                                     prepared["y_train"], cv=3)
+        assert len(res["scores"]) == 3
+        assert res["mean_score"] > 0.5
+
+    def test_reproducibility(self, prepared):
+        preds = []
+        for _ in range(2):
+            t = ModelTrainer(random_state=42)
+            t.create_random_forest(n_estimators=20)
+            t.train_model("random_forest", prepared["X_train"], prepared["y_train"])
+            preds.append(t.predict("random_forest", prepared["X_test"]))
+        np.testing.assert_array_equal(preds[0], preds[1])
+
+
+class TestPersistence:
+    def test_save_load_with_metadata(self, trainer, prepared, tmp_path):
         trainer.create_random_forest(n_estimators=20)
-        trainer.train_model('random_forest', X_train, y_train)
-        
-        info = trainer.get_model_info('random_forest')
-        
-        assert 'model_name' in info
-        assert 'model_type' in info
-        assert 'parameters' in info
-        assert info['has_feature_importance'] == True
-    
-    def test_reproducibility(self, prepared_data):
-        """Test that training is reproducible with same random state."""
-        X_train, y_train, X_test, y_test = prepared_data
-        
-        trainer1 = ModelTrainer(random_state=42)
-        trainer1.create_random_forest(n_estimators=20)
-        trainer1.train_model('random_forest', X_train, y_train)
-        pred1 = trainer1.predict('random_forest', X_test)
-        
-        trainer2 = ModelTrainer(random_state=42)
-        trainer2.create_random_forest(n_estimators=20)
-        trainer2.train_model('random_forest', X_train, y_train)
-        pred2 = trainer2.predict('random_forest', X_test)
-        
-        np.testing.assert_array_equal(pred1, pred2)
+        trainer.train_model("random_forest", prepared["X_train"], prepared["y_train"])
+        trainer.thresholds["random_forest"] = 0.42
+        path = tmp_path / "rf.joblib"
+        trainer.save_model("random_forest", str(path))
+        meta_path = tmp_path / "rf_metadata.json"
+        assert meta_path.exists()
+        meta = json.loads(meta_path.read_text())
+        assert meta["threshold"] == 0.42
+        assert "sklearn" in meta["versions"]
+
+        t2 = ModelTrainer()
+        t2.load_model("random_forest", str(path))
+        assert t2.thresholds["random_forest"] == 0.42
+        np.testing.assert_array_equal(
+            trainer.predict("random_forest", prepared["X_test"]),
+            t2.predict("random_forest", prepared["X_test"]),
+        )
+
+    def test_bundle_roundtrip(self, trainer, prepared, tmp_path):
+        trainer.create_logistic_regression()
+        trainer.create_random_forest(n_estimators=20)
+        trainer.train_model("logistic_regression", prepared["X_train"], prepared["y_train"])
+        trainer.train_model("random_forest", prepared["X_train"], prepared["y_train"])
+        trainer.select_threshold("random_forest", prepared["X_val"], prepared["y_val"])
+        trainer.save_bundle(str(tmp_path / "bundle"), preprocessor=prepared["prep"],
+                            feature_names=prepared["feature_names"],
+                            provenance={"source_type": "synthetic"})
+        loaded = ModelTrainer.load_bundle(str(tmp_path / "bundle"))
+        assert set(loaded.models) == {"logistic_regression", "random_forest"}
+        assert loaded.provenance["source_type"] == "synthetic"
+        X = loaded.preprocessor.transform_features(prepared["test_df"])
+        np.testing.assert_allclose(
+            loaded.predict_proba("random_forest", X),
+            trainer.predict_proba("random_forest", prepared["X_test"]),
+        )
+
+    def test_unknown_model_raises(self, trainer, prepared):
+        with pytest.raises(ValueError):
+            trainer.train_model("nope", prepared["X_train"], prepared["y_train"])

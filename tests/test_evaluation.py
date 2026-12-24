@@ -1,195 +1,125 @@
-"""
-Tests for evaluation metrics.
-"""
+"""Tests for evaluation metrics, CIs, baselines, thresholds, error analysis."""
 
-import pytest
 import numpy as np
 import pandas as pd
-import sys
-from pathlib import Path
+import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+from src.evaluation.metrics import (
+    ModelEvaluator,
+    baseline_metrics,
+    bootstrap_metric_ci,
+    compute_threshold_metrics,
+    select_best_threshold,
+)
 
-from src.evaluation.metrics import ModelEvaluator, compute_threshold_metrics
+
+@pytest.fixture
+def evaluator():
+    return ModelEvaluator()
 
 
-class TestModelEvaluator:
-    """Test evaluation metrics."""
-    
-    @pytest.fixture
-    def evaluator(self):
-        """Create evaluator instance."""
-        return ModelEvaluator()
-    
-    @pytest.fixture
-    def sample_predictions(self):
-        """Create sample predictions for testing."""
-        y_true = np.array([0, 0, 1, 1, 0, 1, 0, 1, 1, 0])
-        y_pred = np.array([0, 1, 1, 1, 0, 0, 0, 1, 1, 0])
-        y_proba = np.array([
-            [0.9, 0.1], [0.4, 0.6], [0.2, 0.8], [0.3, 0.7],
-            [0.8, 0.2], [0.6, 0.4], [0.7, 0.3], [0.1, 0.9],
-            [0.2, 0.8], [0.9, 0.1]
-        ])
-        return y_true, y_pred, y_proba
-    
-    def test_evaluate_model(self, evaluator, sample_predictions):
-        """Test basic model evaluation."""
-        y_true, y_pred, y_proba = sample_predictions
-        
-        results = evaluator.evaluate_model('test_model', y_true, y_pred, y_proba)
-        
-        assert 'accuracy' in results
-        assert 'precision' in results
-        assert 'recall' in results
-        assert 'f1' in results
-        assert 'confusion_matrix' in results
-        assert 'roc_auc' in results
-    
-    def test_accuracy(self, evaluator):
-        """Test accuracy calculation."""
-        y_true = np.array([0, 0, 1, 1])
-        y_pred = np.array([0, 0, 1, 1])
-        
-        results = evaluator.evaluate_model('perfect', y_true, y_pred)
-        
-        assert results['accuracy'] == 1.0
-    
-    def test_precision_recall(self, evaluator):
-        """Test precision and recall calculation."""
+@pytest.fixture
+def preds():
+    y_true = np.array([0, 0, 1, 1, 0, 1, 0, 1, 1, 0])
+    y_pred = np.array([0, 1, 1, 1, 0, 0, 0, 1, 1, 0])
+    y_proba = np.array([
+        [0.9, 0.1], [0.4, 0.6], [0.2, 0.8], [0.3, 0.7],
+        [0.8, 0.2], [0.6, 0.4], [0.7, 0.3], [0.1, 0.9],
+        [0.2, 0.8], [0.9, 0.1],
+    ])
+    return y_true, y_pred, y_proba
+
+
+class TestMetrics:
+    def test_keys_and_split(self, evaluator, preds):
+        y_true, y_pred, y_proba = preds
+        r = evaluator.evaluate_model("m", y_true, y_pred, y_proba, split="test")
+        for k in ("accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc",
+                  "confusion_matrix", "false_positive_rate", "false_negative_rate"):
+            assert k in r
+        assert r["split"] == "test"
+
+    def test_precision_recall_values(self, evaluator):
         y_true = np.array([0, 1, 1, 1])
         y_pred = np.array([0, 1, 0, 1])
-        
-        results = evaluator.evaluate_model('test', y_true, y_pred)
-        
-        # TP=2, FP=0, FN=1, TN=1
-        assert results['tp'] == 2
-        assert results['fp'] == 0
-        assert results['fn'] == 1
-        assert results['tn'] == 1
-        assert results['precision'] == 1.0  # TP/(TP+FP) = 2/2
-        assert results['recall'] == 2/3  # TP/(TP+FN) = 2/3
-    
-    def test_confusion_matrix(self, evaluator, sample_predictions):
-        """Test confusion matrix computation."""
-        y_true, y_pred, _ = sample_predictions
-        
-        results = evaluator.evaluate_model('test', y_true, y_pred)
-        
-        cm = np.array(results['confusion_matrix'])
-        assert cm.shape == (2, 2)
-        assert cm.sum() == len(y_true)
-    
-    def test_roc_auc(self, evaluator, sample_predictions):
-        """Test ROC-AUC computation."""
-        y_true, y_pred, y_proba = sample_predictions
-        
-        results = evaluator.evaluate_model('test', y_true, y_pred, y_proba)
-        
-        assert 'roc_auc' in results
-        assert 0 <= results['roc_auc'] <= 1
-    
-    def test_pr_auc(self, evaluator, sample_predictions):
-        """Test PR-AUC computation."""
-        y_true, y_pred, y_proba = sample_predictions
-        
-        results = evaluator.evaluate_model('test', y_true, y_pred, y_proba)
-        
-        assert 'pr_auc' in results
-        assert 0 <= results['pr_auc'] <= 1
-    
-    def test_false_positive_rate(self, evaluator):
-        """Test false positive rate calculation."""
+        r = evaluator.evaluate_model("m", y_true, y_pred)
+        assert r["tp"] == 2 and r["fp"] == 0 and r["fn"] == 1 and r["tn"] == 1
+        assert r["precision"] == 1.0
+        assert r["recall"] == pytest.approx(2 / 3)
+
+    def test_cm_always_2x2(self, evaluator):
+        r = evaluator.evaluate_model("m", np.zeros(5, int), np.zeros(5, int))
+        assert np.array(r["confusion_matrix"]).shape == (2, 2)
+
+    def test_fpr_fnr(self, evaluator):
         y_true = np.array([0, 0, 0, 0, 1, 1])
         y_pred = np.array([0, 1, 0, 1, 1, 1])
-        
-        results = evaluator.evaluate_model('test', y_true, y_pred)
-        
-        # FP=2, TN=2, FPR = 2/4 = 0.5
-        assert results['false_positive_rate'] == 0.5
-    
-    def test_false_negative_rate(self, evaluator):
-        """Test false negative rate calculation."""
-        y_true = np.array([0, 0, 1, 1, 1, 1])
-        y_pred = np.array([0, 0, 1, 0, 1, 1])
-        
-        results = evaluator.evaluate_model('test', y_true, y_pred)
-        
-        # FN=1, TP=3, FNR = 1/4 = 0.25
-        assert results['false_negative_rate'] == 0.25
-    
-    def test_compare_models(self, evaluator, sample_predictions):
-        """Test model comparison."""
-        y_true, y_pred, y_proba = sample_predictions
-        
-        evaluator.evaluate_model('model1', y_true, y_pred, y_proba)
-        evaluator.evaluate_model('model2', y_true, y_pred, y_proba)
-        
-        comparison = evaluator.compare_models()
-        
-        assert isinstance(comparison, pd.DataFrame)
-        assert len(comparison) == 2
-        assert 'Model' in comparison.columns
-        assert 'Accuracy' in comparison.columns
-    
-    def test_evaluation_report(self, evaluator, sample_predictions):
-        """Test evaluation report generation."""
-        y_true, y_pred, y_proba = sample_predictions
-        
-        evaluator.evaluate_model('test_model', y_true, y_pred, y_proba)
-        report = evaluator.get_evaluation_report('test_model')
-        
-        assert "Evaluation Report" in report
-        assert "test_model" in report
-        assert "Accuracy" in report
-    
+        r = evaluator.evaluate_model("m", y_true, y_pred)
+        assert r["false_positive_rate"] == 0.5
+
     def test_no_proba(self, evaluator):
-        """Test evaluation without probabilities."""
-        y_true = np.array([0, 1, 0, 1])
-        y_pred = np.array([0, 1, 1, 1])
-        
-        results = evaluator.evaluate_model('test', y_true, y_pred)
-        
-        assert 'roc_auc' not in results
-        assert 'pr_auc' not in results
-    
-    def test_zero_division_handling(self, evaluator):
-        """Test handling of zero division in metrics."""
-        y_true = np.array([0, 0, 0, 0])
-        y_pred = np.array([0, 0, 0, 0])
-        
-        results = evaluator.evaluate_model('test', y_true, y_pred)
-        
-        # Should not raise error, precision should be 0
-        assert results['precision'] == 0 or results['precision'] == 1
+        r = evaluator.evaluate_model("m", np.array([0, 1]), np.array([0, 1]))
+        assert "roc_auc" not in r
+
+    def test_compare_models(self, evaluator, preds):
+        y_true, y_pred, y_proba = preds
+        evaluator.evaluate_model("a", y_true, y_pred, y_proba)
+        evaluator.evaluate_model("b", y_true, y_pred, y_proba)
+        df = evaluator.compare_models()
+        assert len(df) == 2 and "Model" in df.columns
+
+    def test_error_analysis(self, evaluator):
+        rng = np.random.default_rng(0)
+        X = rng.normal(size=(100, 4))
+        y_true = (X[:, 0] > 0).astype(int)
+        y_pred = y_true.copy()
+        y_pred[:10] = 1 - y_pred[:10]
+        names = ["a", "b", "c", "d"]
+        proba = np.column_stack([1 - y_pred, y_pred]).astype(float)
+        res = evaluator.analyze_prediction_errors(X, y_true, y_pred, names, y_proba=proba)
+        assert res["n_false_positives"] + res["n_false_negatives"] == 10
+        assert "top_fp_differing_features" in res or "top_fn_differing_features" in res
+        assert "most_confident_errors" in res
 
 
-class TestThresholdMetrics:
-    """Test threshold-based metrics."""
-    
-    def test_compute_threshold_metrics(self):
-        """Test threshold metrics computation."""
+class TestThresholds:
+    def test_table_and_selection(self):
         y_true = np.array([0, 0, 1, 1, 0, 1])
-        y_proba = np.array([0.1, 0.4, 0.6, 0.8, 0.3, 0.7])
-        
-        thresholds = np.array([0.3, 0.5, 0.7])
-        results = compute_threshold_metrics(y_true, y_proba, thresholds)
-        
-        assert isinstance(results, pd.DataFrame)
-        assert len(results) == 3
-        assert 'threshold' in results.columns
-        assert 'precision' in results.columns
-        assert 'recall' in results.columns
-    
-    def test_threshold_effects(self):
-        """Test that thresholds affect metrics as expected."""
+        proba = np.array([0.1, 0.4, 0.6, 0.8, 0.3, 0.7])
+        table = compute_threshold_metrics(y_true, proba, np.array([0.3, 0.5, 0.7]))
+        assert len(table) == 3
+        assert {"fpr", "fnr"} <= set(table.columns)
+        best = select_best_threshold(table, "f1")
+        assert best["f1"] == table["f1"].max()
+
+    def test_lower_threshold_more_recall(self):
         y_true = np.array([0, 0, 1, 1])
-        y_proba = np.array([0.1, 0.2, 0.8, 0.9])
-        
-        # Low threshold: high recall, lower precision
-        results_low = compute_threshold_metrics(y_true, y_proba, np.array([0.15]))
-        
-        # High threshold: high precision, lower recall
-        results_high = compute_threshold_metrics(y_true, y_proba, np.array([0.85]))
-        
-        assert results_low['recall'].iloc[0] >= results_high['recall'].iloc[0]
+        proba = np.array([0.1, 0.2, 0.8, 0.9])
+        low = compute_threshold_metrics(y_true, proba, np.array([0.15]))
+        high = compute_threshold_metrics(y_true, proba, np.array([0.85]))
+        assert low["recall"].iloc[0] >= high["recall"].iloc[0]
+
+
+class TestUncertaintyAndBaselines:
+    def test_bootstrap_ci_bounds(self):
+        rng = np.random.default_rng(1)
+        y = rng.integers(0, 2, 400)
+        scores = np.clip(y * 0.6 + rng.normal(0, 0.25, 400), 0, 1)
+        ci = bootstrap_metric_ci(y, scores, metric="roc_auc", n_boot=60, seed=1)
+        assert 0 <= ci["ci_low"] <= ci["point"] <= ci["ci_high"] <= 1
+
+    def test_bootstrap_f1(self):
+        rng = np.random.default_rng(2)
+        y = rng.integers(0, 2, 300)
+        scores = np.clip(y * 0.7 + rng.normal(0, 0.2, 300), 0, 1)
+        ci = bootstrap_metric_ci(y, scores, metric="f1", n_boot=40, seed=2, threshold=0.5)
+        assert 0 <= ci["ci_low"] <= ci["ci_high"] <= 1
+
+    def test_baselines(self):
+        rng = np.random.default_rng(3)
+        y_train = rng.choice([0, 1], 500, p=[0.8, 0.2])
+        y_test = rng.choice([0, 1], 200, p=[0.8, 0.2])
+        b = baseline_metrics(y_train, y_test)
+        assert "most_frequent" in b and "stratified" in b
+        assert b["most_frequent"]["recall"] == 0.0  # never predicts attack
+        assert b["most_frequent"]["accuracy"] >= 0.6
