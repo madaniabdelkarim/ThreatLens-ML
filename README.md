@@ -350,12 +350,6 @@ ThreatLens-ML/
 
 ---
 
-## 🇫🇷 French beginner guide
-
-[`LEARN_THREATLENS_FR.md`](LEARN_THREATLENS_FR.md) — un guide complet en français simple
-(terms techniques en anglais) : détection d'intrusion, UNSW-NB15, preprocessing, leakage,
-les trois modèles, métriques, SHAP, drift, et des **questions d'entretien avec réponses**.
-
 ---
 
 ## 🔮 Future work
