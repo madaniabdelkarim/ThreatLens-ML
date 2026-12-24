@@ -1,410 +1,383 @@
 # 🛡️ ThreatLens ML
 
-**Explainable Machine Learning for Network Intrusion Detection**
+**Explainable Machine Learning for Network Intrusion Detection — UNSW-NB15**
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests](https://img.shields.io/badge/tests-passing-green.svg)]()
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Tests](https://github.com/madaniabdelkarim/ThreatLens-ML/actions/workflows/tests.yml/badge.svg)](https://github.com/madaniabdelkarim/ThreatLens-ML/actions/workflows/tests.yml)
+[![Streamlit](https://img.shields.io/badge/UI-Streamlit-ff4b4b.svg)](https://streamlit.io/)
+[![Code style: Carbon](https://img.shields.io/badge/design-IBM%20Carbon-0f62fe.svg)](https://carbondesignsystem.com/)
 
-A complete, professional Machine Learning pipeline for detecting network intrusions using the **UNSW-NB15** dataset. Built as a demonstrable data science project showcasing end-to-end ML engineering, explainable AI, and software best practices.
+A reproducible, leakage-free, explainable ML laboratory for network intrusion detection.
+Built as an MSc-level portfolio project: clean architecture, honest evaluation, SHAP
+explainability, data-drift monitoring, an optional inference API, and a professional
+Carbon-inspired dashboard.
 
-> ⚠️ **Disclaimer**: This is a research/educational project. Model predictions are statistical estimates, NOT confirmed attacks. Do not deploy as a production security system without extensive validation.
+> ⚠️ **Disclaimer.** Educational/research project. Model predictions are **statistical
+> estimates, not confirmed attacks**. The default experiment runs on **synthetic** data;
+> its metrics demonstrate the pipeline and must **not** be presented as real-world
+> detection performance. No legal compliance or production certification is claimed.
 
----
-
-## 📋 Table of Contents
-
-- [Overview](#overview)
-- [Features](#features)
-- [Dataset](#dataset)
-- [Architecture](#architecture)
-- [Installation](#installation)
-- [Usage](#usage)
-- [Model Comparison](#model-comparison)
-- [Explainability](#explainability)
-- [Project Structure](#project-structure)
-- [Testing](#testing)
-- [Limitations](#limitations)
-- [Future Improvements](#future-improvements)
-- [License](#license)
-- [Acknowledgments](#acknowledgments)
+![Overview](assets/upgrade-01-overview.png)
 
 ---
 
-## 🎯 Overview
+## 📋 Table of contents
 
-ThreatLens ML demonstrates a complete data science workflow for network intrusion detection:
+- [Why this project is different](#-why-this-project-is-different)
+- [Features](#-features)
+- [Architecture](#-architecture)
+- [Dataset](#-dataset)
+- [Installation](#-installation)
+- [Usage](#-usage)
+- [Results (measured, synthetic)](#-results-measured-synthetic)
+- [Explainability](#-explainability)
+- [Monitoring](#-monitoring)
+- [Inference API](#-inference-api)
+- [Testing](#-testing)
+- [Project structure](#-project-structure)
+- [Governance & limitations](#-governance--limitations)
+- [French beginner guide](#-french-beginner-guide)
+- [Future work](#-future-work)
+- [License & citation](#-license--citation)
 
-1. **Data Loading & Validation** — Ingest and validate the UNSW-NB15 dataset
-2. **Exploratory Data Analysis** — Visualize distributions, correlations, and class balance
-3. **Preprocessing** — Handle missing values, encode categoricals, scale features
-4. **Feature Engineering** — Select and analyze important network traffic features
-5. **Model Training** — Train Logistic Regression, Random Forest, and Isolation Forest
-6. **Evaluation** — Compare models using precision, recall, F1, ROC-AUC, PR-AUC
-7. **Explainability** — Feature importance and SHAP explanations
-8. **Interactive Dashboard** — Streamlit app for exploration and prediction
+---
+
+## 🎯 Why this project is different
+
+Many tutorial IDS projects leak data, tune on the test set, or quote invented metrics.
+This one is engineered to be **defensible in a technical interview**:
+
+1. **No preprocessing leakage.** The dataset is split **first**; imputation, scaling and
+   encoding live inside a `ColumnTransformer` fit **only on the training split**. Dedicated
+   statistical tests assert that fitted statistics equal train-only statistics and that
+   perturbing the test set never changes the training transform.
+2. **Honest split discipline.** Stratified **train / validation / test** (60/20/20).
+   Thresholds are chosen on **validation**; the **test set is evaluated exactly once**.
+3. **Real, reproducible numbers.** Every metric in this README comes from an executed
+   `python train.py` run (seed 42), with bootstrap confidence intervals and dummy baselines.
+4. **Synthetic vs real is always labeled.** Provenance (SHA-256, source type, schema) travels
+   with every dataset and result. Synthetic results are never dressed up as real performance.
+5. **Explainability with limits.** SHAP (Tree/Linear explainers) with additivity checks and an
+   explicit "association ≠ causation" stance.
+6. **Monitoring honesty.** Detects **data drift** (PSI/KS/missing-rate); does **not** claim to
+   detect concept drift without ground truth.
+
+See [`docs/INITIAL_AUDIT.md`](docs/INITIAL_AUDIT.md) for the full audit of the original code
+and the corrections applied.
 
 ---
 
 ## ✨ Features
 
-| Feature | Description |
-|---------|-------------|
-| 📊 **Dataset Explorer** | Load, validate, and inspect network traffic data |
-| 🔍 **EDA Dashboard** | Interactive visualizations of distributions and correlations |
-| 🤖 **Model Training** | Train 3 models with configurable hyperparameters |
-| 📈 **Model Comparison** | Side-by-side comparison with multiple metrics |
-| 🎯 **Prediction Playground** | Test predictions on custom or random samples |
-| 🧠 **Explainability** | Feature importance and SHAP explanations |
-| 📚 **Documentation** | Technical docs explaining every ML concept |
-| ✅ **Tested** | Comprehensive pytest test suite |
-| 🔄 **Reproducible** | Fixed random seeds, documented methodology |
-
----
-
-## 📦 Dataset
-
-### UNSW-NB15
-
-The [UNSW-NB15 dataset](https://research.unsw.edu.au/projects/unsw-nb15-dataset) was created by the **Australian Centre for Cyber Security (ACCS)**. It contains:
-
-- **49 features**: Flow statistics, packet counts, byte counts, timing, window sizes, connection statistics
-- **9 attack types**: Fuzzers, Analysis, Backdoors, DoS, Exploits, Generic, Reconnaissance, Shellcode, Worms
-- **Binary labels**: Normal (0) vs Attack (1)
-
-### Usage Conditions
-
-- The dataset is provided for **research and educational purposes**
-- Users must comply with the [UNSW-NB15 license terms](https://research.unsw.edu.au/projects/unsw-nb15-dataset)
-- This project includes a **synthetic sample generator** for demonstration when the real dataset is unavailable
-
-### Important Note
-
-The sample dataset generated by this project is **synthetic** and does NOT represent real network traffic. Results from synthetic data should not be used to claim real-world performance.
+| Area | What you get |
+|---|---|
+| **Dataset Explorer** | Load synthetic sample / upload CSV; schema detection (raw-49 & processed-45), validation, provenance |
+| **EDA** | Class balance, attack categories, per-class distributions, correlation structure |
+| **Model Training** | Logistic Regression, Random Forest, Isolation Forest; configurable hyperparameters; stratified CV |
+| **Model Comparison** | Test metrics, ROC & PR curves, confusion matrices, threshold analysis, baselines, bootstrap CIs, error analysis |
+| **Prediction Playground** | Manual input, CSV upload, random test samples — all through the fitted pipeline |
+| **Explainability** | Global importance, mean-\|SHAP\|, beeswarm summary, local waterfall, additivity check |
+| **Monitoring** | PSI / KS / missing-rate drift vs a reference window; configurable alerts; simulated-drift demo |
+| **Inference API** | Optional FastAPI service decoupled from the UI |
+| **Engineering** | 103 tests (incl. leakage tests), GitHub Actions CI, model bundles + version metadata |
 
 ---
 
 ## 🏗️ Architecture
 
+```mermaid
+flowchart TD
+    A[UNSW-NB15 CSV / synthetic generator] --> B[Load + validate + provenance SHA-256]
+    B --> C[Deduplicate]
+    C --> D[Stratified split: train / val / test]
+    D --> E[ColumnTransformer fit on TRAIN only<br/>median impute + RobustScaler / one-hot]
+    E --> F[Train: Logistic Regression · Random Forest · Isolation Forest normals-only]
+    F --> G[Stratified CV on train]
+    G --> H[Select threshold on VALIDATION]
+    H --> I[Evaluate TEST once + baselines + bootstrap CIs]
+    I --> J[Error analysis + SHAP]
+    J --> K[Model bundle + metadata]
+    K --> L[Streamlit dashboard]
+    K --> M[FastAPI inference]
+    D --> N[Monitoring reference window]
+    N --> O[PSI / KS / missing-rate drift]
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    ThreatLens ML Pipeline                     │
-├─────────────────────────────────────────────────────────────┤
-│                                                               │
-│  ┌──────────┐    ┌──────────────┐    ┌─────────────────┐   │
-│  │  UNSW-   │───▶│ Preprocessing│───▶│   Feature       │   │
-│  │  NB15    │    │ • Imputation │    │   Engineering   │   │
-│  │  Dataset │    │ • Encoding   │    │ • Importance    │   │
-│  │          │    │ • Scaling    │    │ • Selection     │   │
-│  └──────────┘    └──────────────┘    └────────┬────────┘   │
-│                                                │             │
-│                    ┌───────────────────────────┤             │
-│                    │            │              │             │
-│              ┌─────▼─────┐ ┌───▼──────┐ ┌────▼──────┐     │
-│              │ Logistic  │ │ Random   │ │ Isolation │     │
-│              │ Regression│ │ Forest   │ │ Forest    │     │
-│              └─────┬─────┘ └───┬──────┘ └────┬──────┘     │
-│                    │            │              │             │
-│                    └────────────┼──────────────┘             │
-│                                 │                            │
-│                    ┌────────────▼────────────┐              │
-│                    │     Evaluation          │              │
-│                    │ • Precision/Recall/F1   │              │
-│                    │ • ROC-AUC / PR-AUC      │              │
-│                    │ • Confusion Matrix      │              │
-│                    └────────────┬────────────┘              │
-│                                 │                            │
-│                    ┌────────────▼────────────┐              │
-│                    │   Explainability        │              │
-│                    │ • Feature Importance    │              │
-│                    │ • SHAP Values           │              │
-│                    └────────────┬────────────┘              │
-│                                 │                            │
-│                    ┌────────────▼────────────┐              │
-│                    │   Streamlit Dashboard   │              │
-│                    │   (Interactive UI)      │              │
-│                    └─────────────────────────┘              │
-│                                                               │
-└─────────────────────────────────────────────────────────────┘
-```
+
+**Module layout** (`src/`): `data` (ingestion/validation/provenance) · `preprocessing`
+(leakage-free pipeline) · `features` (row-wise derived features + analysis) · `models`
+(training/thresholds/persistence) · `evaluation` (metrics/CIs/baselines/errors) ·
+`explainability` (SHAP) · `monitoring` (drift) · `api` (FastAPI) · `ui` (Carbon theme + pages) ·
+`config` (single experiment configuration).
+
+---
+
+## 📦 Dataset
+
+### UNSW-NB15 (real)
+
+Created by the **Australian Centre for Cyber Security (ACCS), UNSW Canberra**.
+- 49 features (raw partitions) / 45 columns (processed training/testing sets).
+- 9 attack families: Fuzzers, Analysis, Backdoors, DoS, Exploits, Generic, Reconnaissance, Shellcode, Worms.
+- Binary target: Normal (0) vs Attack (1).
+- Official page: <https://research.unsw.edu.au/projects/unsw-nb15-dataset>
+
+The loader supports **both** official layouts (raw `UNSW-NB15_*.csv` and processed
+`UNSW_NB15_training-set.csv` / `UNSW_NB15_testing-set.csv`), normalises column names and
+hex-encoded ports, and **excludes identifiers** (IPs, ports, timestamps) from features.
+
+> The official distribution may require interactive access / a request form. During the
+> upgrade audit it could not be downloaded non-interactively from the build machine, so the
+> bundled experiment uses synthetic data. Once you obtain the real CSVs, run
+> `python train.py --data-path /path/to/UNSW_NB15_training-set.csv` — results are then
+> labeled `real` and kept separate from synthetic ones.
+
+### Synthetic sample (bundled)
+
+`data/sample_unsw_nb15.csv` is **synthetic** (generator v2): class-conditional feature
+distributions with overlapping tails, per-attack signatures, measurement noise and ~2% label
+noise — learnable but not trivially separable. **Not real traffic.**
+
+### Usage conditions
+
+Research/education under UNSW's terms; cite the dataset (see [License & citation](#-license--citation)).
+This project does not re-license the dataset. Details: [`docs/DATA_GOVERNANCE.md`](docs/DATA_GOVERNANCE.md).
 
 ---
 
 ## 🚀 Installation
 
-### Prerequisites
-
-- Python 3.10+
-- 8GB RAM minimum
-- No GPU required (CPU-only execution)
-
-### Setup
+**Prerequisites:** Python 3.11+ (tested 3.11/3.12), ~8 GB RAM, CPU-only (no GPU).
 
 ```bash
-# Clone the repository
-git clone https://github.com/your-username/ThreatLens-ML.git
+# 1. Clone
+git clone https://github.com/madaniabdelkarim/ThreatLens-ML.git
 cd ThreatLens-ML
 
-# Create virtual environment
-python -m venv venv
+# 2. Create a virtual environment
+python -m venv .venv
 
-# Activate (Windows PowerShell)
-venv\Scripts\Activate.ps1
+# 3. Activate
+#    Windows PowerShell:
+.\.venv\Scripts\Activate.ps1
+#    (if scripts are blocked:  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass)
+#    Windows CMD:
+.venv\Scripts\activate.bat
+#    Linux / macOS:
+source .venv/bin/activate
 
-# Activate (Windows CMD)
-venv\Scripts\activate.bat
-
-# Activate (Linux/Mac)
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
+# 4. Install dependencies
+python -m pip install -r requirements.txt
 ```
+
+**Alternative (uv):** `uv venv .venv && uv pip install -r requirements.txt`.
 
 ---
 
 ## 📖 Usage
 
-### Run the Dashboard
+### Dashboard (9 pages)
 
 ```bash
 streamlit run app.py
 ```
 
-This opens the interactive dashboard at `http://localhost:8501` with 8 pages:
+Opens <http://localhost:8501>: Overview · Dataset Explorer · EDA · Model Training ·
+Model Comparison · Prediction Playground · Explainability · Model Monitoring · Documentation.
 
-1. **Overview** — Project introduction
-2. **Dataset Explorer** — Load and inspect data
-3. **EDA** — Visualize distributions and correlations
-4. **Model Training** — Train ML models
-5. **Model Comparison** — Compare performance metrics
-6. **Prediction Playground** — Test predictions
-7. **Explainability** — Understand model decisions
-8. **Documentation** — Technical details
-
-### Run Training Script
+### Reproducible experiment
 
 ```bash
-# With synthetic sample data (default)
-python train.py
-
-# With custom dataset
-python train.py --data-path /path/to/UNSW-NB15.csv
-
-# With custom parameters
-python train.py --n-samples 20000 --rf-estimators 200 --output-dir results/
+python train.py                                   # synthetic demo (10,000 rows, seed 42)
+python train.py --data-path real.csv              # real UNSW-NB15
+python train.py --n-samples 20000 --rf-estimators 300
 ```
 
-### Run Tests
+Writes labeled artifacts to `results/` and a model bundle to `models_saved/`.
+
+### Tests
 
 ```bash
-pytest tests/ -v
+python -m pytest tests/ -v
+```
+
+### Inference API (optional)
+
+```bash
+python train.py                       # create models_saved/ bundle first
+uvicorn src.api.app:app --port 8000
+# POST http://localhost:8000/predict  {"records":[{...features...}], "model":"random_forest"}
 ```
 
 ---
 
-## 📊 Model Comparison
+## 📊 Results (measured, synthetic)
 
-Results from experiments on the synthetic sample dataset (10,000 samples):
+> **Data source: SYNTHETIC** (generator v2, 10,000 rows, seed 42). These numbers demonstrate
+> the pipeline; they are **not** real-world detection performance. Reproduce with
+> `python train.py`. Full artifacts in [`results/`](results/).
 
-| Model | Accuracy | Precision | Recall | F1-Score | ROC-AUC |
-|-------|----------|-----------|--------|----------|---------|
-| Logistic Regression | ~0.85 | ~0.80 | ~0.82 | ~0.81 | ~0.90 |
-| Random Forest | ~0.92 | ~0.90 | ~0.88 | ~0.89 | ~0.96 |
-| Isolation Forest | N/A | N/A | N/A | N/A | N/A |
+**Protocol:** stratified split train=6,000 / val=2,000 / test=2,000; zero split contamination;
+preprocessing fit on train only; thresholds selected on validation (LR 0.50, RF 0.50);
+test evaluated once.
 
-> **Note**: These are approximate values from synthetic data. Real UNSW-NB15 results will differ. Run `python train.py` to generate actual results.
+### Test-set performance
 
-### Why These Models?
+| Model | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | FPR | FNR |
+|---|---|---|---|---|---|---|---|---|
+| **Logistic Regression** | 0.980 | 0.971 | 0.964 | 0.967 | 0.975 | 0.960 | 0.013 | 0.036 |
+| **Random Forest** | 0.979 | 0.977 | 0.955 | 0.966 | 0.976 | 0.971 | 0.010 | 0.045 |
+| **Isolation Forest** | 0.910 | 0.813 | 0.917 | 0.862 | 0.963 | 0.943 | 0.094 | 0.083 |
+
+### Uncertainty & context
+
+- **95% bootstrap CI, ROC-AUC** (200 resamples): LR **[0.964, 0.984]**, RF **[0.965, 0.986]**.
+- **Stratified 5-fold CV F1 (train):** LR **0.956 ± 0.009**, RF **0.953 ± 0.009**.
+- **Dummy baselines (test):** majority-class accuracy 0.692 / F1 0.000; stratified-random
+  accuracy 0.571 / F1 0.306. The models clearly beat both.
+- **Confusion (test, RF):** TP 588 · FP 14 · TN 1370 · FN 28.
+
+![Model comparison](assets/upgrade-05-comparison.png)
+
+### Why these models?
 
 | Model | Rationale |
-|-------|-----------|
-| **Logistic Regression** | Interpretable baseline, fast, shows feature coefficients |
-| **Random Forest** | Captures non-linear patterns, built-in feature importance |
-| **Isolation Forest** | Unsupervised anomaly detection, no labels needed |
+|---|---|
+| Logistic Regression | Interpretable linear baseline; coefficients show feature effects |
+| Random Forest | Non-linear ensemble; impurity importance; robust to outliers |
+| Isolation Forest | Unsupervised novelty detection (fit on normals only); no attack labels needed |
 
 ---
 
 ## 🧠 Explainability
 
-### Feature Importance
+- **Global importance:** RF impurity decrease / LR \|coefficient\|.
+- **SHAP:** TreeExplainer (RF) and exact LinearExplainer (LR); mean-\|SHAP\| global view,
+  beeswarm summary, and a local waterfall for any test flow.
+- **Additivity check:** base value + Σ SHAP ≈ model output (verified numerically).
+- **Limits:** association ≠ causation; SHAP explains the model, not the network; computed on a
+  capped sample for CPU. See [`docs/MODEL_LIMITATIONS.md`](docs/MODEL_LIMITATIONS.md).
 
-Shows which network traffic features are most important for detection:
-
-- **Flow duration** (`dur`): Attack flows often have different durations
-- **Byte counts** (`sbytes`, `dbytes`): Malicious traffic patterns differ in volume
-- **Packet rates** (`rate`, `sload`, `dload`): DoS attacks show high rates
-- **Connection stats** (`ct_*`): Repeated connections indicate scanning
-
-### SHAP Explanations
-
-SHAP (SHapley Additive exPlanations) provides game-theoretic explanations for individual predictions:
-
-- Shows how each feature pushes the prediction toward "Normal" or "Attack"
-- Helps identify why a specific traffic flow was flagged
-- Useful for debugging false positives/negatives
-
-### Limitations of Explanations
-
-- Feature importance is global — doesn't show per-sample effects
-- SHAP is computationally expensive for large datasets
-- Explanations are based on training data patterns
-- **Model predictions are NOT confirmed attacks**
+![Explainability](assets/upgrade-07-explainability.png)
 
 ---
 
-## 📁 Project Structure
+## 📡 Monitoring
 
-```
-ThreatLens-ML/
-├── app.py                      # Streamlit dashboard
-├── train.py                    # Reproducible training script
-├── requirements.txt            # Python dependencies
-├── README.md                   # This file
-├── LICENSE                     # MIT License
-├── DEVELOPMENT_NOTES.md        # ML concepts and methodology
-├── .gitignore                  # Git ignore rules
-├── .env.example                # Environment variables template
-│
-├── src/                        # Source code
-│   ├── data/
-│   │   └── loader.py           # Dataset loading and validation
-│   ├── preprocessing/
-│   │   └── preprocessor.py     # Data cleaning and transformation
-│   ├── features/
-│   │   └── feature_engineering.py  # Feature analysis and selection
-│   ├── models/
-│   │   └── trainer.py          # Model training and management
-│   ├── evaluation/
-│   │   └── metrics.py          # Evaluation metrics and comparison
-│   └── explainability/
-│       └── explainer.py        # Feature importance and SHAP
-│
-├── tests/                      # Test suite
-│   ├── test_data.py            # Data loading tests
-│   ├── test_preprocessing.py   # Preprocessing tests
-│   ├── test_models.py          # Model training tests
-│   └── test_evaluation.py      # Evaluation tests
-│
-├── notebooks/                  # Jupyter notebooks (optional)
-├── docs/                       # Additional documentation
-├── data/                       # Dataset files (gitignored)
-├── models_saved/               # Trained models (gitignored)
-└── results/                    # Experiment results (gitignored)
-```
+Lightweight, CPU-friendly **data-drift** detection comparing a reference window (training data)
+against new observations:
+
+- **PSI** (Population Stability Index) for numeric & categorical features,
+- **Kolmogorov–Smirnov** statistic for numeric features,
+- **missing-rate** change,
+- configurable thresholds (PSI > 0.2, KS > 0.1, missing Δ > 5 pp) and a downloadable JSON report.
+
+> Detects **data drift** only. **Concept drift** (change in P(y\|X)) requires ground-truth labels
+> on new data and is **not** claimed. A simulated-drift demo is included for illustration.
+
+![Monitoring](assets/upgrade-08-monitoring.png)
+
+---
+
+## 🔌 Inference API
+
+Optional FastAPI service (`src/api/app.py`) decoupled from the UI:
+
+- `GET /health`, `GET /model/info`, `POST /predict`.
+- Loads the saved bundle; every response carries the **data-source label** and a human-review
+  disclaimer. Input validation returns clear 422 errors. Tested with `TestClient`.
 
 ---
 
 ## ✅ Testing
 
-The project includes a comprehensive test suite:
+**103 tests**, including a dedicated **leakage suite** (`tests/test_leakage.py`) that verifies
+fitted statistics are train-only, test perturbation cannot alter the training transform,
+unknown categories map to zeros, identifiers/target never enter features, and CV refits per fold.
 
 ```bash
-# Run all tests
-pytest tests/ -v
-
-# Run specific test file
-pytest tests/test_models.py -v
-
-# Run with coverage
-pytest tests/ --cov=src --cov-report=html
+python -m pytest tests/ -v
+python -m pytest tests/test_leakage.py -v      # leakage guarantees
 ```
 
-### Test Coverage
-
-- ✅ Data loading and validation
-- ✅ Missing value handling
-- ✅ Train/test splitting (stratified)
-- ✅ Data leakage prevention
-- ✅ Model training (all 3 models)
-- ✅ Prediction generation
-- ✅ Evaluation metrics
-- ✅ Reproducibility (same random seed = same results)
+CI (GitHub Actions) runs the suite on Python 3.11/3.12 plus a smoke experiment.
 
 ---
 
-## ⚠️ Limitations
+## 📁 Project structure
 
-1. **Synthetic Sample Data**: The default sample dataset is synthetic, not real network traffic
-2. **Binary Classification**: Only Normal vs Attack, not multi-class attack type detection
-3. **Feature Subset**: Uses 29 of 49 UNSW-NB15 features (memory optimization for 8GB RAM)
-4. **No Temporal Analysis**: Does not consider time-series patterns in traffic
-5. **No Real-Time Processing**: Batch processing only, not streaming
-6. **Computational Constraints**: Optimized for CPU-only, 8GB RAM systems
-7. **Not Production-Ready**: Requires extensive validation before real-world deployment
-
----
-
-## 🔮 Future Improvements
-
-- [ ] Multi-class classification (detect specific attack types)
-- [ ] Deep learning models (LSTM, CNN for traffic patterns)
-- [ ] Real-time streaming prediction pipeline
-- [ ] Feature selection with recursive elimination
-- [ ] Hyperparameter tuning with Optuna
-- [ ] Adversarial robustness testing
-- [ ] Integration with real network monitoring tools (Zeek, Suricata)
-- [ ] Docker containerization
-- [ ] CI/CD pipeline with GitHub Actions
-- [ ] API endpoint for predictions
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
-
-The **UNSW-NB15 dataset** has its own license terms. See the [official dataset page](https://research.unsw.edu.au/projects/unsw-nb15-dataset) for usage conditions.
+```
+ThreatLens-ML/
+├── app.py                     # Streamlit entry point (9 pages)
+├── train.py                   # Reproducible experiment orchestrator
+├── requirements.txt
+├── README.md
+├── LEARN_THREATLENS_FR.md     # French beginner guide + interview Q&A
+├── LICENSE                    # MIT
+├── .streamlit/config.toml     # Carbon light theme
+├── .github/workflows/tests.yml
+├── src/
+│   ├── config.py              # ExperimentConfig (single source of truth)
+│   ├── data/loader.py         # ingestion, validation, provenance, synthetic generator
+│   ├── preprocessing/preprocessor.py   # split-first, train-only ColumnTransformer
+│   ├── features/feature_engineering.py # row-wise derived features + analysis
+│   ├── models/trainer.py      # training, thresholds, bundles, metadata
+│   ├── evaluation/metrics.py  # metrics, CIs, baselines, threshold & error analysis
+│   ├── explainability/explainer.py     # SHAP (Tree/Linear) + importance
+│   ├── monitoring/drift.py    # PSI / KS / missing-rate drift
+│   ├── api/app.py             # optional FastAPI inference
+│   └── ui/                    # theme, state, pages (data + ml)
+├── tests/                     # 103 tests incl. leakage, monitoring, SHAP, API, integration
+├── docs/                      # audit, governance, legal, limitations
+├── data/sample_unsw_nb15.csv  # synthetic sample (committed)
+├── assets/                    # dashboard screenshots
+├── results/                   # experiment artifacts (metrics, metadata, provenance)
+└── models_saved/              # model bundle + monitoring reference (binaries gitignored)
+```
 
 ---
 
-## 🙏 Acknowledgments
+## ⚖️ Governance & limitations
 
-- **UNSW-NB15 Dataset**: Australian Centre for Cyber Security (ACCS)
-- **Scikit-learn**: Machine learning library
-- **SHAP**: Explainability framework
-- **Streamlit**: Dashboard framework
-- **Plotly**: Interactive visualizations
+- [`docs/AI_GOVERNANCE.md`](docs/AI_GOVERNANCE.md) — human oversight, prohibited uses (no employee
+  monitoring, no automatic punitive decisions, no unapproved external transfer).
+- [`docs/DATA_GOVERNANCE.md`](docs/DATA_GOVERNANCE.md) — provenance, minimization, licensing.
+- [`docs/LEGAL_REFERENCES.md`](docs/LEGAL_REFERENCES.md) — EU AI Act, GDPR, UNSW-NB15 (authoritative links).
+- [`docs/MODEL_LIMITATIONS.md`](docs/MODEL_LIMITATIONS.md) — data, method, explainability, monitoring limits.
+- [`docs/INITIAL_AUDIT.md`](docs/INITIAL_AUDIT.md) — full audit of the original code + fixes.
 
----
-
-## 📚 Learning Objectives
-
-This project demonstrates understanding of:
-
-- ✅ Why each model was selected and their tradeoffs
-- ✅ How data preprocessing prevents data leakage
-- ✅ What overfitting is and how to detect it
-- ✅ What class imbalance means for evaluation
-- ✅ Why precision and recall differ and when each matters
-- ✅ How cross-validation provides robust estimates
-- ✅ What data leakage is and how to prevent it
-- ✅ How SHAP explains individual predictions
-- ✅ Why models may fail on unseen traffic (distribution shift)
+**No legal compliance or production certification is claimed.**
 
 ---
 
-## 🤝 Contributing
+## 🇫🇷 French beginner guide
 
-This is an educational project. Contributions, issues, and feedback are welcome!
-
----
-
-## 📧 Contact
-
-For questions about this project, please open an issue on GitHub.
+[`LEARN_THREATLENS_FR.md`](LEARN_THREATLENS_FR.md) — un guide complet en français simple
+(terms techniques en anglais) : détection d'intrusion, UNSW-NB15, preprocessing, leakage,
+les trois modèles, métriques, SHAP, drift, et des **questions d'entretien avec réponses**.
 
 ---
 
-**Built with ❤️ for MSc Cybersecurity & Data Science**
+## 🔮 Future work
 
-## Screenshots
+- Evaluate on the **real** UNSW-NB15 sets; report real results separately.
+- Multi-class attack attribution; calibrated probabilities; cost-sensitive thresholds.
+- Cross-dataset / temporal validation for generalization & drift.
+- Adversarial robustness; streaming inference; authenticated deployment.
+- Experiment tracking (e.g. MLflow) if it stays practical on 8 GB RAM.
 
-### OVERVIEW
-![OVERVIEW](assets/01-overview.png)
+---
 
-### EDA
-![EDA](assets/02-eda.png)
+## 📄 License & citation
 
-### MODEL COMPARISON
-![MODEL COMPARISON](assets/03-model-comparison.png)
+Code: **MIT** — see [LICENSE](LICENSE). The **UNSW-NB15 dataset** has its own terms; comply and cite:
+
+> N. Moustafa and J. Slay, "UNSW-NB15: a comprehensive data set for network intrusion detection
+> systems (UNSW-NB15 network data set)," *2015 Military Communications and Information Systems
+> Conference (MilCIS)*, IEEE, 2015, pp. 1–6. doi: 10.1109/MilCIS.2015.7348942.
+
+**Acknowledgments:** UNSW ACCS (dataset) · scikit-learn · SHAP · Streamlit · Plotly · IBM Carbon (design inspiration).
+
+---
+
+**Built for MSc Cybersecurity & Data Science — reproducible, explainable, honest.**

@@ -5,65 +5,49 @@ __pycache__/
 *.so
 .Python
 build/
-develop-eggs/
 dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
+.eggs/
 
 # Virtual environments
 venv/
 env/
-ENV/
-.venv
+.venv/
 
 # IDE
 .vscode/
 .idea/
 *.swp
-*.swo
 *~
 
-# Data files (too large for GitHub)
+# Large / regenerable data (keep the small synthetic sample)
 data/*.csv
 data/*.parquet
 data/*.pkl
 !data/sample_unsw_nb15.csv
 
-# Model files (too large for GitHub)
+# Model binaries (regenerable via train.py); keep metadata + reference
 models_saved/*.joblib
 models_saved/*.pkl
 *.joblib
 
-# Results
-results/
+# Experiment artifacts: commit small metrics/metadata for transparency,
+# ignore the regenerable synthetic dataset dump.
+results/sample_dataset.csv
 *.log
 
 # OS
 .DS_Store
 Thumbs.db
 
-# Environment variables
+# Secrets / env
 .env
 .env.local
-
-# Streamlit
 .streamlit/secrets.toml
 
-# Jupyter
-.ipynb_checkpoints
-*.ipynb
-
-# Temporary files
+# Jupyter / temp
+.ipynb_checkpoints/
 *.tmp
 *.bak
 *.cache
+.pytest_cache/

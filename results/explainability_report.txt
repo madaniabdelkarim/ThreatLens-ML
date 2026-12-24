@@ -1,0 +1,3 @@
+SHAP computed for Random Forest and Logistic Regression.
+See shap_global_*.csv and shap_summary.json.
+Explanations are associations, NOT causation or confirmed attacks.

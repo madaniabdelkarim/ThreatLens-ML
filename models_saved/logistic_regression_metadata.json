@@ -1,0 +1,36 @@
+{
+  "model_name": "logistic_regression",
+  "model_type": "LogisticRegression",
+  "parameters": {
+    "C": "deprecated",
+    "alpha": 1.0,
+    "class_weight": "balanced",
+    "dual": "deprecated",
+    "fit_intercept": true,
+    "intercept_scaling": "deprecated",
+    "l1_ratio": 0.0,
+    "max_iter": 2000,
+    "random_state": 42,
+    "solver": "lbfgs",
+    "tol": 0.0001,
+    "verbose": 0,
+    "warm_start": false
+  },
+  "versions": {
+    "sklearn": "1.10.0",
+    "numpy": "2.5.5",
+    "python": "3.12.13"
+  },
+  "random_state": 42,
+  "trained_at_utc": "2026-12-24T12:47:59.545112+00:00",
+  "threshold": 0.5,
+  "training_history": {
+    "model_name": "logistic_regression",
+    "n_train_samples": 6000,
+    "n_features": 37,
+    "train_accuracy": 0.9741666666666666,
+    "val_accuracy": 0.9815,
+    "overfitting_gap": -0.007333333333333414,
+    "trained_at_utc": "2026-12-24T12:47:59.545112+00:00"
+  }
+}

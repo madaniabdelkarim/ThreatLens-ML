@@ -1,0 +1,112 @@
+{
+  "data_source": "synthetic",
+  "provenance": {
+    "source_type": "synthetic",
+    "generator": "threatlens.create_sample_dataset",
+    "generator_version": "2.0",
+    "path": "results\\sample_dataset.csv",
+    "sha256": "f6d170689f9c0d7e8e39fe21aab61e804941dd246de72ee9154038bb0ca7b5f0",
+    "n_rows": 10000,
+    "random_state": 42,
+    "created_at_utc": "2026-12-24T12:47:58.242315+00:00",
+    "warning": "SYNTHETIC DATA \u2014 not real network traffic. Results are demonstration-only."
+  },
+  "config": {
+    "random_state": 42,
+    "test_size": 0.2,
+    "val_size": 0.2,
+    "use_derived_features": true,
+    "logistic_regression": {
+      "alpha": 1.0,
+      "max_iter": 2000,
+      "class_weight": "balanced",
+      "solver": "lbfgs"
+    },
+    "random_forest": {
+      "n_estimators": 200,
+      "max_depth": 16,
+      "min_samples_split": 5,
+      "min_samples_leaf": 2,
+      "class_weight": "balanced",
+      "n_jobs": -1
+    },
+    "isolation_forest": {
+      "n_estimators": 200,
+      "max_samples": "auto",
+      "contamination": "auto",
+      "n_jobs": -1
+    },
+    "if_train_on_normal_only": true,
+    "cv_folds": 5,
+    "cv_scoring": "f1",
+    "threshold_metric": "f1",
+    "bootstrap_samples": 200,
+    "bootstrap_ci": 0.95,
+    "shap_max_samples": 200,
+    "shap_background_samples": 100,
+    "drift_psi_threshold": 0.2,
+    "drift_ks_threshold": 0.1,
+    "drift_missing_delta": 0.05
+  },
+  "n_train": 6000,
+  "n_val": 2000,
+  "n_test": 2000,
+  "n_features": 37,
+  "feature_names": [
+    "dur",
+    "spkts",
+    "dpkts",
+    "sbytes",
+    "dbytes",
+    "rate",
+    "sttl",
+    "dttl",
+    "sload",
+    "dload",
+    "sjit",
+    "djit",
+    "swin",
+    "dwin",
+    "smean",
+    "dmean",
+    "trans_depth",
+    "response_body_len",
+    "ct_srv_src",
+    "ct_state_ttl",
+    "ct_dst_ltm",
+    "ct_src_dport_ltm",
+    "ct_dst_sport_ltm",
+    "ct_dst_src_ltm",
+    "ct_src_ltm",
+    "ct_srv_dst",
+    "byte_ratio",
+    "pkt_ratio",
+    "bytes_per_pkt",
+    "dur_per_pkt",
+    "proto_icmp",
+    "proto_tcp",
+    "proto_udp",
+    "state_ACC",
+    "state_CON",
+    "state_FIN",
+    "state_INT"
+  ],
+  "split_contamination": {
+    "train_val_overlap": 0,
+    "train_test_overlap": 0,
+    "val_test_overlap": 0
+  },
+  "thresholds": {
+    "logistic_regression": 0.5,
+    "random_forest": 0.5
+  },
+  "versions": {
+    "python": "3.12.13",
+    "sklearn": "1.10.0",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2"
+  },
+  "git_commit": "30397c5d9c4a4b255afdfe347643fd5c5728b49a",
+  "generated_at_utc": "2026-12-24T12:48:28.113161+00:00",
+  "warning": "SYNTHETIC DATA \u2014 results are demonstration-only, NOT real-world performance."
+}

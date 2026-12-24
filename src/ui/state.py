@@ -211,7 +211,15 @@ def run_training(config: ExperimentConfig, models: List[str], progress=None) -> 
     st.session_state.shap_cache = {}
     if progress is not None:
         progress(1.0, "Done")
-    return {"models": models, "thresholds": trainer.thresholds}
+    splits = st.session_state.splits
+    return {
+        "models": models,
+        "thresholds": trainer.thresholds,
+        "n_train": len(splits["train_df"]),
+        "n_val": len(splits["val_df"]),
+        "n_test": len(splits["test_df"]),
+        "n_features": len(st.session_state.feature_names),
+    }
 
 
 # ---------------------------------------------------------------------------
